@@ -33,19 +33,23 @@ import (
 var ErrNoBranches = errors.New("no branches found in repository")
 
 type RepositoryConfig struct {
-	URL           string
-	Branch        string
-	TokenUser     string
-	Token         common.RawSecureValue
-	Path          string
-	SkipGitSuffix bool
+	URL              string
+	Branch           string
+	TokenUser        string
+	Token            common.RawSecureValue
+	SigningKey       common.RawSecureValue
+	SigningFormat    provisioning.SigningFormat
+	SMIMECertificate string
+	Path             string
+	SkipGitSuffix    bool
 }
 
 // Make sure all public functions of this struct call the (*gitRepository).logger function, to ensure the Git repo details are included.
 type gitRepository struct {
-	config    *provisioning.Repository
-	gitConfig RepositoryConfig
-	client    nanogit.Client
+	config        *provisioning.Repository
+	gitConfig     RepositoryConfig
+	client        nanogit.Client
+	writerOptions []nanogit.WriterOption
 }
 
 func NewRepository(
@@ -71,10 +75,20 @@ func NewRepository(
 		return nil, fmt.Errorf("create nanogit client: %w", err)
 	}
 
+	var writerOptions []nanogit.WriterOption
+	if gitConfig.SigningFormat != "" && !gitConfig.SigningKey.IsZero() {
+		signer, err := signingOption(gitConfig)
+		if err != nil {
+			return nil, fmt.Errorf("configure commit signing: %w", err)
+		}
+		writerOptions = append(writerOptions, signer)
+	}
+
 	return &gitRepository{
-		config:    config,
-		gitConfig: gitConfig,
-		client:    client,
+		config:        config,
+		gitConfig:     gitConfig,
+		client:        client,
+		writerOptions: writerOptions,
 	}, nil
 }
 
@@ -300,7 +314,6 @@ func (r *gitRepository) Test(ctx context.Context) (*provisioning.TestResults, er
 	// Check write permissions if workflows are configured (repository is not read-only)
 	if len(r.config.Spec.Workflows) > 0 {
 		ok, err := r.client.CanWrite(ctx)
-
 		// Handle CanWrite errors
 		if err != nil {
 			err = mapNanogitError(err)
@@ -452,7 +465,7 @@ func (r *gitRepository) Create(ctx context.Context, path, ref string, data []byt
 		return err
 	}
 
-	writer, err := r.client.NewStagedWriter(ctx, branchRef)
+	writer, err := r.client.NewStagedWriter(ctx, branchRef, r.writerOptions...)
 	if err != nil {
 		return fmt.Errorf("create staged writer: %w", mapNanogitError(err))
 	}
@@ -504,7 +517,7 @@ func (r *gitRepository) Update(ctx context.Context, path, ref string, data []byt
 		return err
 	}
 	// Create a staged writer
-	writer, err := r.client.NewStagedWriter(ctx, branchRef)
+	writer, err := r.client.NewStagedWriter(ctx, branchRef, r.writerOptions...)
 	if err != nil {
 		return fmt.Errorf("create staged writer: %w", mapNanogitError(err))
 	}
@@ -542,7 +555,7 @@ func (r *gitRepository) Write(ctx context.Context, path string, ref string, data
 	ctx, logger := r.withGitContext(ctx, ref)
 	logger.Info("write repository path", "path", path)
 	info, err := r.Read(ctx, path, ref)
-	if err != nil && !(errors.Is(err, repository.ErrFileNotFound)) {
+	if err != nil && !errors.Is(err, repository.ErrFileNotFound) {
 		return fmt.Errorf("check if file exists before writing: %w", err)
 	}
 	if err == nil {
@@ -568,7 +581,7 @@ func (r *gitRepository) Delete(ctx context.Context, path, ref, comment string) e
 		return err
 	}
 	// Create a staged writer
-	writer, err := r.client.NewStagedWriter(ctx, branchRef)
+	writer, err := r.client.NewStagedWriter(ctx, branchRef, r.writerOptions...)
 	if err != nil {
 		return fmt.Errorf("create staged writer: %w", mapNanogitError(err))
 	}
@@ -593,7 +606,7 @@ func (r *gitRepository) Move(ctx context.Context, oldPath, newPath, ref, comment
 	}
 
 	// Create a staged writer
-	writer, err := r.client.NewStagedWriter(ctx, branchRef)
+	writer, err := r.client.NewStagedWriter(ctx, branchRef, r.writerOptions...)
 	if err != nil {
 		return fmt.Errorf("create staged writer: %w", mapNanogitError(err))
 	}
@@ -934,16 +947,17 @@ func (r *gitRepository) ensureBranchExists(ctx context.Context, branchName strin
 	return newRef, nil
 }
 
-// createSignature creates author and committer signatures using the context signature if available,
-// falling back to default Grafana signature
+// createSignature builds author and committer signatures.
+//
+// The author is the built-in Grafana identity, unless a per-request
+// WithAuthorSignature override is present. The committer defaults to the author,
+// and is only set separately when a verified committer is provided via
+// spec.commit.committerName/Email; that identity must match the signing key and a
+// verified email on its account for providers to mark commits as Verified.
 func (r *gitRepository) createSignature(ctx context.Context) (nanogit.Author, nanogit.Committer) {
-	author := nanogit.Author{
-		Name:  "Grafana",
-		Email: "noreply@grafana.com",
-		Time:  time.Now(),
-	}
+	now := time.Now()
 
-	// Use signature from context if available
+	author := nanogit.Author{Name: "Grafana", Email: "noreply@grafana.com", Time: now}
 	if sig := repository.GetAuthorSignature(ctx); sig != nil {
 		if sig.Name != "" {
 			author.Name = sig.Name
@@ -956,12 +970,13 @@ func (r *gitRepository) createSignature(ctx context.Context) (nanogit.Author, na
 		}
 	}
 
-	if author.Time.IsZero() {
-		author.Time = time.Now()
+	committer := nanogit.Committer(author)
+	if commit := r.config.Spec.Commit; commit != nil && commit.CommitterName != "" && commit.CommitterEmail != "" {
+		committer.Name = commit.CommitterName
+		committer.Email = commit.CommitterEmail
 	}
 
-	// Author and committer are always the same (for now)
-	return author, nanogit.Committer(author)
+	return author, committer
 }
 
 func (r *gitRepository) commit(ctx context.Context, writer nanogit.StagedWriter, comment string) error {

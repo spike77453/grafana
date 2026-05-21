@@ -107,76 +107,6 @@ func TestNewGit(t *testing.T) {
 	require.Equal(t, config, gitRepo.Config())
 }
 
-func TestCreateSignature(t *testing.T) {
-	gitRepo := &gitRepository{
-		config: &provisioning.Repository{
-			Spec: provisioning.RepositorySpec{
-				Type: provisioning.GitHubRepositoryType,
-			},
-		},
-		gitConfig: RepositoryConfig{
-			URL:    "https://git.example.com/repo.git",
-			Branch: "main",
-			Token:  "token123",
-		},
-	}
-
-	t.Run("should use default signature when no context signature", func(t *testing.T) {
-		ctx := context.Background()
-		author, committer := gitRepo.createSignature(ctx)
-
-		require.Equal(t, "Grafana", author.Name)
-		require.Equal(t, "noreply@grafana.com", author.Email)
-		require.False(t, author.Time.IsZero())
-
-		require.Equal(t, "Grafana", committer.Name)
-		require.Equal(t, "noreply@grafana.com", committer.Email)
-		require.False(t, committer.Time.IsZero())
-	})
-
-	t.Run("should use context signature when available", func(t *testing.T) {
-		sig := repository.CommitSignature{
-			Name:  "John Doe",
-			Email: "john@example.com",
-			When:  time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC),
-		}
-		ctx := repository.WithAuthorSignature(context.Background(), sig)
-
-		author, committer := gitRepo.createSignature(ctx)
-
-		require.Equal(t, "John Doe", author.Name)
-		require.Equal(t, "john@example.com", author.Email)
-		require.Equal(t, time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC), author.Time)
-
-		require.Equal(t, "John Doe", committer.Name)
-		require.Equal(t, "john@example.com", committer.Email)
-		require.Equal(t, time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC), committer.Time)
-	})
-
-	t.Run("should use current time when signature time is zero", func(t *testing.T) {
-		sig := repository.CommitSignature{
-			Name:  "John Doe",
-			Email: "john@example.com",
-			When:  time.Time{}, // Zero time
-		}
-		ctx := repository.WithAuthorSignature(context.Background(), sig)
-
-		before := time.Now()
-		author, committer := gitRepo.createSignature(ctx)
-		after := time.Now()
-
-		require.Equal(t, "John Doe", author.Name)
-		require.Equal(t, "john@example.com", author.Email)
-		require.True(t, author.Time.After(before.Add(-time.Second)))
-		require.True(t, author.Time.Before(after.Add(time.Second)))
-
-		require.Equal(t, "John Doe", committer.Name)
-		require.Equal(t, "john@example.com", committer.Email)
-		require.True(t, committer.Time.After(before.Add(-time.Second)))
-		require.True(t, committer.Time.Before(after.Add(time.Second)))
-	})
-}
-
 func TestEnsureBranchExists(t *testing.T) {
 	gitRepo := &gitRepository{
 		config: &provisioning.Repository{
@@ -2163,8 +2093,8 @@ func TestGitRepository_createSignature(t *testing.T) {
 		require.False(t, author.Time.IsZero())
 
 		require.Equal(t, "Grafana", committer.Name)
-		require.Equal(t, sig.Email, author.Email)
-		require.False(t, author.Time.IsZero())
+		require.Equal(t, sig.Email, committer.Email)
+		require.False(t, committer.Time.IsZero())
 	})
 
 	t.Run("should use current time when signature time is zero", func(t *testing.T) {
@@ -2188,6 +2118,69 @@ func TestGitRepository_createSignature(t *testing.T) {
 		require.Equal(t, "john@example.com", committer.Email)
 		require.True(t, committer.Time.After(before.Add(-time.Second)))
 		require.True(t, committer.Time.Before(after.Add(time.Second)))
+	})
+
+	t.Run("should set committer from spec while author stays default", func(t *testing.T) {
+		repo := &gitRepository{
+			config: &provisioning.Repository{
+				Spec: provisioning.RepositorySpec{
+					Type: provisioning.GitHubRepositoryType,
+					Commit: &provisioning.CommitOptions{
+						CommitterName:  "Bot Signer",
+						CommitterEmail: "signer@example.com",
+					},
+				},
+			},
+		}
+
+		author, committer := repo.createSignature(context.Background())
+
+		require.Equal(t, "Grafana", author.Name)
+		require.Equal(t, "noreply@grafana.com", author.Email)
+		require.Equal(t, "Bot Signer", committer.Name)
+		require.Equal(t, "signer@example.com", committer.Email)
+	})
+
+	t.Run("should ignore committer when email is missing", func(t *testing.T) {
+		repo := &gitRepository{
+			config: &provisioning.Repository{
+				Spec: provisioning.RepositorySpec{
+					Type:   provisioning.GitHubRepositoryType,
+					Commit: &provisioning.CommitOptions{CommitterName: "Bot Signer"},
+				},
+			},
+		}
+
+		author, committer := repo.createSignature(context.Background())
+
+		require.Equal(t, "Grafana", author.Name)
+		require.Equal(t, committer.Name, author.Name)
+		require.Equal(t, committer.Email, author.Email)
+	})
+
+	t.Run("should keep committer independent from a context author override", func(t *testing.T) {
+		repo := &gitRepository{
+			config: &provisioning.Repository{
+				Spec: provisioning.RepositorySpec{
+					Type: provisioning.GitHubRepositoryType,
+					Commit: &provisioning.CommitOptions{
+						CommitterName:  "Bot Signer",
+						CommitterEmail: "signer@example.com",
+					},
+				},
+			},
+		}
+		ctx := repository.WithAuthorSignature(context.Background(), repository.CommitSignature{
+			Name:  "John Doe",
+			Email: "john@example.com",
+		})
+
+		author, committer := repo.createSignature(ctx)
+
+		require.Equal(t, "John Doe", author.Name)
+		require.Equal(t, "john@example.com", author.Email)
+		require.Equal(t, "Bot Signer", committer.Name)
+		require.Equal(t, "signer@example.com", committer.Email)
 	})
 }
 
