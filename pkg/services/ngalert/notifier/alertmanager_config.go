@@ -540,6 +540,10 @@ func (moa *MultiOrgAlertmanager) PromoteExtraConfiguration(ctx context.Context, 
 		return merge.RenameResources{}, AlertmanagerConfigRejectedError{err}
 	}
 
+	if err := moa.externalAMSyncer.DisableSyncForIdentifier(org, identifier); err != nil {
+		moa.logger.Error("Promoted alertmanager configuration but failed to disable automatic sync", "error", err, "org", org, "identifier", identifier)
+	}
+
 	moa.logger.Info("Promoted alertmanager extra configuration to main configuration", "org", org, "identifier", identifier)
 	return mergeResult.RenameResources, nil
 }

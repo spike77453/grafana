@@ -238,6 +238,40 @@ func (s *ExternalAMSyncer) IsConfiguredForOrg(orgID int64) (bool, error) {
 	return cfg != nil && cfg.ExternalAlertmanagerUID != nil && *cfg.ExternalAlertmanagerUID != "", nil
 }
 
+// DisableSyncForIdentifier clears the per-org automatic sync configuration when its
+// datasource UID matches identifier. If the sync is instead configured at the
+// operator level (ini setting), returns an error because it cannot be cleared via API.
+// No-op if sync is not configured or configured for a different identifier.
+func (s *ExternalAMSyncer) DisableSyncForIdentifier(orgID int64, identifier string) error {
+	if s.settings != nil {
+		if uid := s.settings.UnifiedAlerting.ExternalAlertmanagerUID; uid != "" {
+			if uid == identifier {
+				return fmt.Errorf("automatic sync for %q is configured at the operator level and cannot be disabled via API", identifier)
+			}
+			return nil
+		}
+	}
+
+	if s.adminConfigStore == nil {
+		return nil
+	}
+
+	cfg, err := s.adminConfigStore.GetAdminConfiguration(orgID)
+	if err != nil {
+		if errors.Is(err, store.ErrNoAdminConfiguration) {
+			return nil
+		}
+		return fmt.Errorf("get admin configuration: %w", err)
+	}
+
+	if cfg.ExternalAlertmanagerUID == nil || *cfg.ExternalAlertmanagerUID != identifier {
+		return nil
+	}
+
+	cfg.ExternalAlertmanagerUID = nil
+	return s.adminConfigStore.UpdateAdminConfiguration(store.UpdateAdminConfigurationCmd{AdminConfiguration: cfg})
+}
+
 // classifySyncError maps a SaveAndApplyExtraConfiguration error to a stable reason
 // label. ErrAlertmanagerMultipleExtraConfigsUnsupported is split out as
 // "identifier_mismatch" so operators can distinguish it from generic save errors.
