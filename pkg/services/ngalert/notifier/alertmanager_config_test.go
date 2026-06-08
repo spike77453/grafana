@@ -430,7 +430,7 @@ receivers:
 		_, err := mam.SaveAndApplyExtraConfiguration(ctx, orgID, &user.SignedInUser{}, noopExtraConfigAuthz{}, extraConfig, false, false)
 		require.NoError(t, err)
 
-		renamed, err := mam.PromoteExtraConfiguration(ctx, orgID, &user.SignedInUser{}, noopExtraConfigAuthz{}, extraConfig.Identifier)
+		renamed, err := mam.PromoteExtraConfiguration(ctx, orgID, extraConfig.Identifier)
 		require.NoError(t, err)
 		require.Empty(t, renamed.Receivers, "no renames expected")
 		require.Empty(t, renamed.TimeIntervals, "no renames expected")
@@ -453,7 +453,7 @@ receivers:
 		mam := setupMam(t, nil)
 		require.NoError(t, mam.LoadAndSyncAlertmanagersForOrgs(ctx))
 
-		_, err := mam.PromoteExtraConfiguration(ctx, orgID, &user.SignedInUser{}, noopExtraConfigAuthz{}, "nonexistent")
+		_, err := mam.PromoteExtraConfiguration(ctx, orgID, "nonexistent")
 		require.Error(t, err)
 		require.ErrorIs(t, err, ErrAlertmanagerExtraConfigNotFound)
 	})
@@ -461,7 +461,7 @@ receivers:
 	t.Run("returns error when org does not exist", func(t *testing.T) {
 		mam := setupMam(t, nil)
 
-		_, err := mam.PromoteExtraConfiguration(ctx, 999, &user.SignedInUser{}, noopExtraConfigAuthz{}, extraConfig.Identifier)
+		_, err := mam.PromoteExtraConfiguration(ctx, 999, extraConfig.Identifier)
 		require.ErrorContains(t, err, "failed to get current configuration")
 	})
 
@@ -482,7 +482,7 @@ receivers:
 		_, err := mam.SaveAndApplyExtraConfiguration(ctx, orgID, &user.SignedInUser{}, noopExtraConfigAuthz{}, colliding, false, false)
 		require.NoError(t, err)
 
-		renamed, err := mam.PromoteExtraConfiguration(ctx, orgID, &user.SignedInUser{}, noopExtraConfigAuthz{}, "importer")
+		renamed, err := mam.PromoteExtraConfiguration(ctx, orgID, "importer")
 		require.NoError(t, err)
 		require.NotEmpty(t, renamed.Receivers, "collision must produce a rename")
 	})
@@ -505,7 +505,7 @@ receivers:
 		_, err := mam.SaveAndApplyExtraConfiguration(ctx, orgID, &user.SignedInUser{}, noopExtraConfigAuthz{}, withTemplate, false, false)
 		require.NoError(t, err)
 
-		_, err = mam.PromoteExtraConfiguration(ctx, orgID, &user.SignedInUser{}, noopExtraConfigAuthz{}, "tmpl-import")
+		_, err = mam.PromoteExtraConfiguration(ctx, orgID, "tmpl-import")
 		require.NoError(t, err)
 
 		// Load the raw config and verify templates don't have converted_prometheus provenance.

@@ -1975,12 +1975,12 @@ func (m *mockAlertmanager) GetAlertmanagerConfiguration(ctx context.Context, org
 }
 
 func (m *mockAlertmanager) DeleteExtraConfiguration(ctx context.Context, org int64, user identity.Requester, authz notifier.ExtraConfigAuthz, identifier string) error {
-	args := m.Called(ctx, org, user, authz, identifier)
+	args := m.Called(ctx, org, identifier)
 	return args.Error(0)
 }
 
-func (m *mockAlertmanager) PromoteExtraConfiguration(ctx context.Context, org int64, user identity.Requester, authz notifier.ExtraConfigAuthz, identifier string) (merge.RenameResources, error) {
-	args := m.Called(ctx, org, user, authz, identifier)
+func (m *mockAlertmanager) PromoteExtraConfiguration(ctx context.Context, org int64, identifier string) (merge.RenameResources, error) {
+	args := m.Called(ctx, org, identifier)
 	return args.Get(0).(merge.RenameResources), args.Error(1)
 }
 
@@ -2510,7 +2510,7 @@ func TestRouteConvertPrometheusPromoteAlertmanagerConfig(t *testing.T) {
 	srv, _, _ := createConvertPrometheusSrv(t, withAlertmanager(mockAM), withFeatureToggles(ft))
 
 	t.Run("should call PromoteExtraConfiguration with path identifier", func(t *testing.T) {
-		mockAM.On("PromoteExtraConfiguration", mock.Anything, orgID, mock.Anything, mock.Anything, identifier).
+		mockAM.On("PromoteExtraConfiguration", mock.Anything, orgID, identifier).
 			Return(merge.RenameResources{}, nil).Once()
 
 		rc := createRequestCtx()
@@ -2525,7 +2525,7 @@ func TestRouteConvertPrometheusPromoteAlertmanagerConfig(t *testing.T) {
 			Receivers:     map[string]string{"old-rcv": "old-rcv_test-config"},
 			TimeIntervals: map[string]string{"old-ti": "old-ti_test-config"},
 		}
-		mockAM.On("PromoteExtraConfiguration", mock.Anything, orgID, mock.Anything, mock.Anything, identifier).
+		mockAM.On("PromoteExtraConfiguration", mock.Anything, orgID, identifier).
 			Return(renamed, nil).Once()
 
 		rc := createRequestCtx()
@@ -2541,7 +2541,7 @@ func TestRouteConvertPrometheusPromoteAlertmanagerConfig(t *testing.T) {
 	})
 
 	t.Run("should return internal server error when promotion fails", func(t *testing.T) {
-		mockAM.On("PromoteExtraConfiguration", mock.Anything, orgID, mock.Anything, mock.Anything, identifier).
+		mockAM.On("PromoteExtraConfiguration", mock.Anything, orgID, identifier).
 			Return(merge.RenameResources{}, errors.New("promote error")).Once()
 
 		rc := createRequestCtx()

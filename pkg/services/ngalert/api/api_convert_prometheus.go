@@ -143,6 +143,7 @@ type ConvertPrometheusSrv struct {
 type Alertmanager interface {
 	DeleteExtraConfiguration(ctx context.Context, org int64, user identity.Requester, authz notifier.ExtraConfigAuthz, identifier string) error
 	SaveAndApplyExtraConfiguration(ctx context.Context, org int64, user identity.Requester, authz notifier.ExtraConfigAuthz, extraConfig v1.ExtraConfiguration, replace bool, dryRun bool) (merge.RenameResources, error)
+	PromoteExtraConfiguration(ctx context.Context, org int64, identifier string) (merge.RenameResources, error)
 	GetAlertmanagerConfiguration(ctx context.Context, org int64, withAutogen bool) (apimodels.GettableUserConfig, error)
 	IsExternalAMSyncConfiguredForOrg(ctx context.Context, orgID int64) (bool, error)
 }
@@ -747,6 +748,36 @@ func (srv *ConvertPrometheusSrv) RouteConvertPrometheusDeleteAlertmanagerConfig(
 
 	logger.Info("Successfully deleted extra alertmanager configuration", "identifier", identifier)
 	return successfulResponse()
+}
+
+func (srv *ConvertPrometheusSrv) RouteConvertPrometheusPromoteAlertmanagerConfig(c *contextmodel.ReqContext, identifier string) response.Response {
+	//nolint:staticcheck // not yet migrated to OpenFeature
+	if !srv.featureToggles.IsEnabledGlobally(featuremgmt.FlagAlertingMultiplePolicies) ||
+		!srv.featureToggles.IsEnabledGlobally(featuremgmt.FlagAlertingImportAlertmanagerAPI) {
+		return response.Error(http.StatusNotImplemented, "Not Implemented", nil)
+	}
+
+	logger := srv.logger.FromContext(c.Req.Context())
+
+	renamed, err := srv.am.PromoteExtraConfiguration(c.Req.Context(), c.GetOrgID(), identifier)
+	if err != nil {
+		logger.Error("Failed to promote alertmanager configuration", "error", err, "identifier", identifier)
+		return errorToResponse(fmt.Errorf("failed to promote alertmanager configuration: %w", err))
+	}
+
+	var apiRenamed *apimodels.RenameResources
+	if len(renamed.Receivers) > 0 || len(renamed.TimeIntervals) > 0 {
+		apiRenamed = &apimodels.RenameResources{
+			Receivers:     renamed.Receivers,
+			TimeIntervals: renamed.TimeIntervals,
+		}
+	}
+
+	logger.Info("Successfully promoted extra alertmanager configuration to main configuration", "identifier", identifier)
+	return response.JSON(http.StatusAccepted, apimodels.ConvertAlertmanagerResponse{
+		Status:          "success",
+		RenameResources: apiRenamed,
+	})
 }
 
 // parseBooleanHeader parses a boolean header value, returning an error if the header

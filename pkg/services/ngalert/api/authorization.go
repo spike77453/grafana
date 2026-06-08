@@ -188,6 +188,18 @@ func (api *API) authorize(method, path string) web.Handler {
 			)).(func(*contextmodel.ReqContext))(c)
 		}
 
+	case http.MethodPost + "/api/convert/api/v1/alerts/{Identifier}/promote":
+		eval = ac.EvalAll(
+			ac.EvalPermission(ac.ActionAlertingReceiversCreate),
+			ac.EvalPermission(ac.ActionAlertingManagedRoutesCreate),
+			ac.EvalPermission(ac.ActionAlertingNotificationsTemplatesWrite),
+			ac.EvalPermission(ac.ActionAlertingNotificationsInhibitionRulesWrite),
+			ac.EvalPermission(
+				ac.ActionAlertingAlertmanagerImportsDelete,
+				models.ScopeAlertmanagerImportsProvider.GetResourceScopeUID(ac.Parameter(":Identifier")),
+			),
+		)
+
 	// Alert Instances and Silences
 
 	// Silences for Grafana paths.
