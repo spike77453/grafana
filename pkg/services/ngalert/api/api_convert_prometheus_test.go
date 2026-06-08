@@ -1979,6 +1979,11 @@ func (m *mockAlertmanager) DeleteExtraConfiguration(ctx context.Context, org int
 	return args.Error(0)
 }
 
+func (m *mockAlertmanager) PromoteExtraConfiguration(ctx context.Context, org int64, user identity.Requester, authz notifier.ExtraConfigAuthz, identifier string) (merge.RenameResources, error) {
+	args := m.Called(ctx, org, user, authz, identifier)
+	return args.Get(0).(merge.RenameResources), args.Error(1)
+}
+
 func (m *mockAlertmanager) IsExternalAMSyncConfiguredForOrg(ctx context.Context, orgID int64) (bool, error) {
 	args := m.Called(ctx, orgID)
 	return args.Bool(0), args.Error(1)
@@ -2493,5 +2498,66 @@ func TestRouteConvertPrometheusDeleteAlertmanagerConfig(t *testing.T) {
 
 		require.Equal(t, http.StatusAccepted, response.Status())
 		mockAM.AssertExpectations(t)
+	})
+}
+
+func TestRouteConvertPrometheusPromoteAlertmanagerConfig(t *testing.T) {
+	const identifier = "test-config"
+	const orgID = int64(1)
+
+	mockAM := &mockAlertmanager{}
+	ft := featuremgmt.WithFeatures(featuremgmt.FlagAlertingMultiplePolicies, featuremgmt.FlagAlertingImportAlertmanagerAPI)
+	srv, _, _ := createConvertPrometheusSrv(t, withAlertmanager(mockAM), withFeatureToggles(ft))
+
+	t.Run("should call PromoteExtraConfiguration with path identifier", func(t *testing.T) {
+		mockAM.On("PromoteExtraConfiguration", mock.Anything, orgID, mock.Anything, mock.Anything, identifier).
+			Return(merge.RenameResources{}, nil).Once()
+
+		rc := createRequestCtx()
+		response := srv.RouteConvertPrometheusPromoteAlertmanagerConfig(rc, identifier)
+
+		require.Equal(t, http.StatusAccepted, response.Status())
+		mockAM.AssertExpectations(t)
+	})
+
+	t.Run("should include rename resources in response", func(t *testing.T) {
+		renamed := merge.RenameResources{
+			Receivers:     map[string]string{"old-rcv": "old-rcv_test-config"},
+			TimeIntervals: map[string]string{"old-ti": "old-ti_test-config"},
+		}
+		mockAM.On("PromoteExtraConfiguration", mock.Anything, orgID, mock.Anything, mock.Anything, identifier).
+			Return(renamed, nil).Once()
+
+		rc := createRequestCtx()
+		response := srv.RouteConvertPrometheusPromoteAlertmanagerConfig(rc, identifier)
+
+		require.Equal(t, http.StatusAccepted, response.Status())
+
+		var body apimodels.ConvertAlertmanagerResponse
+		require.NoError(t, json.Unmarshal(response.Body(), &body))
+		require.NotNil(t, body.RenameResources)
+		require.Equal(t, "old-rcv_test-config", body.RenameResources.Receivers["old-rcv"])
+		mockAM.AssertExpectations(t)
+	})
+
+	t.Run("should return internal server error when promotion fails", func(t *testing.T) {
+		mockAM.On("PromoteExtraConfiguration", mock.Anything, orgID, mock.Anything, mock.Anything, identifier).
+			Return(merge.RenameResources{}, errors.New("promote error")).Once()
+
+		rc := createRequestCtx()
+		response := srv.RouteConvertPrometheusPromoteAlertmanagerConfig(rc, identifier)
+
+		require.Equal(t, http.StatusInternalServerError, response.Status())
+		mockAM.AssertExpectations(t)
+	})
+
+	t.Run("should return not implemented when feature toggle is disabled", func(t *testing.T) {
+		ft := featuremgmt.WithFeatures()
+		srv, _, _ := createConvertPrometheusSrv(t, withAlertmanager(mockAM), withFeatureToggles(ft))
+
+		rc := createRequestCtx()
+		response := srv.RouteConvertPrometheusPromoteAlertmanagerConfig(rc, identifier)
+
+		require.Equal(t, http.StatusNotImplemented, response.Status())
 	})
 }

@@ -51,6 +51,11 @@ var (
 		errutil.WithPublic(
 			"Identifier [{{ .Public.Identifier }}] is already used by existing managed routes. Use another identifier or delete the existing route.",
 		))
+
+	ErrAlertmanagerExtraConfigNotFound = errutil.NotFound("alerting.notifications.alertmanager.extraConfigNotFound").MustTemplate(
+		"extra configuration with identifier [{{ .Public.Identifier }}] not found",
+		errutil.WithPublic("Extra configuration with identifier [{{ .Public.Identifier }}] not found"),
+	)
 )
 
 type UnknownReceiverError struct {
@@ -481,6 +486,62 @@ func (moa *MultiOrgAlertmanager) DeleteExtraConfiguration(ctx context.Context, o
 
 	_, err := moa.modifyAndApplyExtraConfiguration(ctx, org, modifyFunc, false)
 	return err
+}
+
+// PromoteExtraConfiguration permanently merges an ExtraConfiguration into the main
+// AlertmanagerConfig and persists the result to the database. After promotion the
+// resources are no longer read-only — they become regular Grafana-managed resources
+// editable via the standard APIs.
+//
+// The merge logic is identical to the staging merge (merge.MergeExtraConfig), but
+// instead of saving the pre-merge config (as the staging path does), promote saves
+// the post-merge result, which has the ExtraConfigs entry removed and all resources
+// folded into AlertmanagerConfig / ManagedRoutes / ManagedInhibitionRules / Templates.
+func (moa *MultiOrgAlertmanager) PromoteExtraConfiguration(ctx context.Context, org int64, user identity.Requester, authz ExtraConfigAuthz, identifier string) (merge.RenameResources, error) {
+	currentCfg, err := moa.configStore.GetLatestAlertmanagerConfiguration(ctx, org)
+	if err != nil {
+		return merge.RenameResources{}, fmt.Errorf("failed to get current configuration: %w", err)
+	}
+
+	cfg, err := Load([]byte(currentCfg.AlertmanagerConfiguration))
+	if err != nil {
+		return merge.RenameResources{}, fmt.Errorf("failed to unmarshal current alertmanager configuration: %w", err)
+	}
+
+	found := false
+	for _, ec := range cfg.ExtraConfigs {
+		if ec.Identifier == identifier {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return merge.RenameResources{}, ErrAlertmanagerExtraConfigNotFound.Build(errutil.TemplateData{Public: map[string]interface{}{"Identifier": identifier}})
+	}
+
+	if err := moa.Crypto.DecryptExtraConfigs(ctx, cfg); err != nil {
+		return merge.RenameResources{}, fmt.Errorf("failed to decrypt external configurations: %w", err)
+	}
+
+	mergeResult, err := merge.MergeExtraConfig(ctx, cfg, models.ProvenanceNone)
+	if err != nil {
+		return merge.RenameResources{}, fmt.Errorf("cannot merge imported configuration into Grafana: %w", err)
+	}
+
+	am, err := moa.AlertmanagerFor(org)
+	if err != nil {
+		if !errors.Is(err, ErrAlertmanagerNotReady) {
+			return merge.RenameResources{}, err
+		}
+	}
+
+	if err := moa.saveAndApplyConfig(ctx, org, am, &mergeResult.Config); err != nil {
+		moa.logger.Error("Unable to save and apply promoted alertmanager configuration", "error", err, "org", org, "identifier", identifier)
+		return merge.RenameResources{}, AlertmanagerConfigRejectedError{err}
+	}
+
+	moa.logger.Info("Promoted alertmanager extra configuration to main configuration", "org", org, "identifier", identifier)
+	return mergeResult.RenameResources, nil
 }
 
 type provisioningStore interface {
