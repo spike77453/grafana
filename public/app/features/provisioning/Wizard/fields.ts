@@ -24,6 +24,36 @@ export interface FieldConfig {
 const getProviderConfigs = (): Record<RepoType, Record<string, FieldConfig>> => {
   // Shared field descriptions used across multiple providers
   const shared = {
+    signingFormat: {
+      label: t('provisioning.shared.signing-format-label', 'Commit signing'),
+      description: t(
+        'provisioning.shared.signing-format-description',
+        'Sign commits so their author can be cryptographically verified.'
+      ),
+    },
+    signingKey: {
+      label: t('provisioning.shared.signing-key-label', 'Signing key'),
+      description: t('provisioning.shared.signing-key-description', 'Private key used to sign commits. No passphrase.'),
+    },
+    smimeCertificate: {
+      label: t('provisioning.shared.smime-certificate-label', 'S/MIME certificate'),
+      description: t(
+        'provisioning.shared.smime-certificate-description',
+        'X.509 certificate paired with the signing key.'
+      ),
+      // eslint-disable-next-line @grafana/i18n/no-untranslated-strings
+      placeholder: '-----BEGIN CERTIFICATE-----',
+    },
+    commitCommitterName: {
+      label: t('provisioning.shared.commit-committer-name-label', 'Committer name'),
+      description: t('provisioning.shared.commit-committer-name-description', 'Name of the commit signer.'),
+      placeholder: t('provisioning.shared.commit-committer-name-placeholder', 'Grafana'),
+    },
+    commitCommitterEmail: {
+      label: t('provisioning.shared.commit-committer-email-label', 'Committer email'),
+      description: t('provisioning.shared.commit-committer-email-description', 'Must match the signing key identity.'),
+      placeholder: t('provisioning.shared.commit-committer-email-placeholder', 'noreply@grafana.com'),
+    },
     branch: {
       label: t('provisioning.shared.branch-label', 'Branch'),
       description: t('provisioning.shared.branch-description', 'The branch to use for provisioning'),
@@ -99,6 +129,11 @@ const getProviderConfigs = (): Record<RepoType, Record<string, FieldConfig>> => 
           'Allows users to choose whether to open a pull request when saving changes. If the repository does not allow direct changes to the main branch, a pull request may still be required.'
         ),
       },
+      signingFormat: shared.signingFormat,
+      signingKey: shared.signingKey,
+      smimeCertificate: shared.smimeCertificate,
+      commitCommitterName: shared.commitCommitterName,
+      commitCommitterEmail: shared.commitCommitterEmail,
     },
     gitlab: {
       token: {
@@ -150,6 +185,11 @@ const getProviderConfigs = (): Record<RepoType, Record<string, FieldConfig>> => 
           'Allows users to choose whether to open a merge request when saving changes. If the repository does not allow direct changes to the main branch, a merge request may still be required.'
         ),
       },
+      signingFormat: shared.signingFormat,
+      signingKey: shared.signingKey,
+      smimeCertificate: shared.smimeCertificate,
+      commitCommitterName: shared.commitCommitterName,
+      commitCommitterEmail: shared.commitCommitterEmail,
     },
     bitbucket: {
       token: {
@@ -209,6 +249,11 @@ const getProviderConfigs = (): Record<RepoType, Record<string, FieldConfig>> => 
           'Allows users to choose whether to open a pull request when saving changes. If the repository does not allow direct changes to the main branch, a pull request may still be required.'
         ),
       },
+      signingFormat: shared.signingFormat,
+      signingKey: shared.signingKey,
+      smimeCertificate: shared.smimeCertificate,
+      commitCommitterName: shared.commitCommitterName,
+      commitCommitterEmail: shared.commitCommitterEmail,
     },
     git: {
       token: {
@@ -265,6 +310,11 @@ const getProviderConfigs = (): Record<RepoType, Record<string, FieldConfig>> => 
           'Allows users to choose whether to open a pull request when saving changes. If the repository does not allow direct changes to the main branch, a pull request may still be required.'
         ),
       },
+      signingFormat: shared.signingFormat,
+      signingKey: shared.signingKey,
+      smimeCertificate: shared.smimeCertificate,
+      commitCommitterName: shared.commitCommitterName,
+      commitCommitterEmail: shared.commitCommitterEmail,
     },
     local: {
       path: {
@@ -292,6 +342,11 @@ export const getGitProviderFields = (
   | {
       tokenConfig: FieldConfig;
       tokenUserConfig?: FieldConfig;
+      signingFormatConfig?: FieldConfig;
+      signingKeyConfig?: FieldConfig;
+      smimeCertificateConfig?: FieldConfig;
+      commitCommitterNameConfig?: FieldConfig;
+      commitCommitterEmailConfig?: FieldConfig;
       urlConfig: FieldConfig;
       branchConfig: FieldConfig;
       pathConfig: FieldConfig;
@@ -306,6 +361,11 @@ export const getGitProviderFields = (
   // For git providers, these fields are guaranteed to exist
   const tokenConfig = configs.token;
   const tokenUserConfig = configs.tokenUser; // Optional field, only for some providers
+  const signingFormatConfig = configs.signingFormat; // Optional, only for git-based providers
+  const signingKeyConfig = configs.signingKey; // Optional, only for git-based providers
+  const smimeCertificateConfig = configs.smimeCertificate; // Paired with signingKey when format is smime
+  const commitCommitterNameConfig = configs.commitCommitterName; // Paired with signingKey
+  const commitCommitterEmailConfig = configs.commitCommitterEmail; // Paired with signingKey
   const urlConfig = configs.url;
   const branchConfig = configs.branch;
   const pathConfig = configs.path;
@@ -318,11 +378,42 @@ export const getGitProviderFields = (
   return {
     tokenConfig,
     tokenUserConfig,
+    signingFormatConfig,
+    signingKeyConfig,
+    smimeCertificateConfig,
+    commitCommitterNameConfig,
+    commitCommitterEmailConfig,
     urlConfig,
     branchConfig,
     pathConfig,
     prWorkflowConfig,
   };
+};
+
+export const getCommitterRequiredMessage = () =>
+  t('provisioning.shared.commit-committer-required', 'Required when a signing key is set.');
+
+export type SigningFormat = 'none' | 'gpg' | 'ssh' | 'smime';
+
+export const getSigningFormatOptions = (): Array<{ label: string; value: SigningFormat }> => [
+  { label: t('provisioning.shared.signing-format-none', 'None'), value: 'none' },
+  // eslint-disable-next-line @grafana/i18n/no-untranslated-strings
+  { label: 'GPG', value: 'gpg' },
+  // eslint-disable-next-line @grafana/i18n/no-untranslated-strings
+  { label: 'SSH', value: 'ssh' },
+  // eslint-disable-next-line @grafana/i18n/no-untranslated-strings
+  { label: 'S/MIME', value: 'smime' },
+];
+
+export const getSigningKeyPlaceholder = (format?: string): string => {
+  switch (format) {
+    case 'ssh':
+      return '-----BEGIN OPENSSH PRIVATE KEY-----';
+    case 'smime':
+      return '-----BEGIN PRIVATE KEY-----';
+    default:
+      return '-----BEGIN PGP PRIVATE KEY BLOCK-----';
+  }
 };
 
 /**

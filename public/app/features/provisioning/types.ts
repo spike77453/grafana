@@ -32,6 +32,9 @@ export type RepositoryFormData = Omit<RepositorySpec, 'workflows' | 'branch'> &
     enablePushToConfiguredBranch: boolean;
     // top-level inline secure value
     token?: string;
+    signingFormat?: 'none' | 'gpg' | 'ssh' | 'smime';
+    signingKey?: string;
+    smimeCertificate?: string;
     // GitHub App connection name (when using app-based auth instead of PAT)
     connectionName?: string;
     // Spec-level branch naming options (maps to RepositorySpec.branch)

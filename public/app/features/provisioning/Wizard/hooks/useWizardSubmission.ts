@@ -16,7 +16,8 @@ export interface UseWizardSubmissionParams {
   methods: UseFormReturn<WizardFormData>;
   submitData: (
     spec: RepositorySpec,
-    token?: string
+    token?: string,
+    signingKey?: string
   ) => Promise<{ data?: { metadata?: { name?: string } }; error?: unknown }>;
   setStepStatusInfo: (info: StepStatusInfo) => void;
   onSuccess: () => void;
@@ -70,8 +71,11 @@ export function useWizardSubmission({
           formData.githubAuthType === 'github-app' ? formData.githubApp?.connectionName : undefined;
         const spec = dataToSpec(formData.repository, connectionName);
         const token = formData.githubAuthType === 'pat' ? formData.repository.token : undefined;
+        const signingFormat = formData.repository.signingFormat;
+        const signing = signingFormat && signingFormat !== 'none';
+        const signingKey = signing ? formData.repository.signingKey : undefined;
 
-        const rsp = await submitData(spec, token);
+        const rsp = await submitData(spec, token, signingKey);
         if (rsp.error) {
           if (isFetchError(rsp.error)) {
             setStepStatusInfo({

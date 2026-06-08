@@ -319,6 +319,100 @@ describe('provisioning data mapping', () => {
       expect(data.branchOptions?.nameTemplate).toBe('grafana/{{title}}');
       expect(data.branchOptions?.enforceTemplate).toBe(true);
     });
+
+    it('writes committerName and committerEmail to spec when provided', () => {
+      const formData = makeFormData('github');
+      formData.commit = { committerName: 'Jane Doe', committerEmail: 'jane@example.com' };
+      const spec = dataToSpec(formData);
+      expect(spec.commit?.committerName).toBe('Jane Doe');
+      expect(spec.commit?.committerEmail).toBe('jane@example.com');
+    });
+
+    it('trims author fields before writing to spec', () => {
+      const formData = makeFormData('github');
+      formData.commit = { committerName: '  Jane Doe  ', committerEmail: '  jane@example.com  ' };
+      const spec = dataToSpec(formData);
+      expect(spec.commit?.committerName).toBe('Jane Doe');
+      expect(spec.commit?.committerEmail).toBe('jane@example.com');
+    });
+
+    it('omits author fields from spec when whitespace-only', () => {
+      const formData = makeFormData('github');
+      formData.commit = { committerName: '   ', committerEmail: '   ' };
+      const spec = dataToSpec(formData);
+      expect(spec.commit).toBeUndefined();
+    });
+
+    it('writes only the author fields that are set', () => {
+      const formData = makeFormData('github');
+      formData.commit = { committerName: 'Jane Doe' };
+      const spec = dataToSpec(formData);
+      expect(spec.commit?.committerName).toBe('Jane Doe');
+      expect(spec.commit).not.toHaveProperty('committerEmail');
+      expect(spec.commit).not.toHaveProperty('singleResourceMessageTemplate');
+    });
+
+    it('reads author fields from spec to form data', () => {
+      const spec: RepositorySpec = {
+        type: 'github',
+        title: 'repo',
+        sync: baseSync,
+        workflows: [],
+        github: { url: 'https://github.com/owner/repo', branch: 'main', path: '' },
+        commit: { committerName: 'Jane Doe', committerEmail: 'jane@example.com' },
+      };
+      const data = specToData(spec);
+      expect(data.commit?.committerName).toBe('Jane Doe');
+      expect(data.commit?.committerEmail).toBe('jane@example.com');
+    });
+
+    it('writes signingFormat to spec when signing is configured', () => {
+      const formData = makeFormData('github');
+      formData.signingFormat = 'ssh';
+      formData.commit = { committerName: 'Jane Doe', committerEmail: 'jane@example.com' };
+      const spec = dataToSpec(formData);
+      expect(spec.commit?.signingFormat).toBe('ssh');
+    });
+
+    it('omits signingFormat when format is none', () => {
+      const formData = makeFormData('github');
+      formData.signingFormat = 'none';
+      formData.commit = { committerName: 'Jane Doe', committerEmail: 'jane@example.com' };
+      const spec = dataToSpec(formData);
+      expect(spec.commit).not.toHaveProperty('signingFormat');
+    });
+
+    it('omits signingFormat when no author is set', () => {
+      const formData = makeFormData('github');
+      formData.signingFormat = 'ssh';
+      const spec = dataToSpec(formData);
+      expect(spec.commit).toBeUndefined();
+    });
+
+    it('reads signingFormat from spec to form data', () => {
+      const spec: RepositorySpec = {
+        type: 'github',
+        title: 'repo',
+        sync: baseSync,
+        workflows: [],
+        github: { url: 'https://github.com/owner/repo', branch: 'main', path: '' },
+        commit: { committerName: 'Jane Doe', committerEmail: 'jane@example.com', signingFormat: 'smime' },
+      };
+      const data = specToData(spec);
+      expect(data.signingFormat).toBe('smime');
+    });
+
+    it('defaults signingFormat to none when spec has no signing format', () => {
+      const spec: RepositorySpec = {
+        type: 'github',
+        title: 'repo',
+        sync: baseSync,
+        workflows: [],
+        github: { url: 'https://github.com/owner/repo', branch: 'main', path: '' },
+      };
+      const data = specToData(spec);
+      expect(data.signingFormat).toBe('none');
+    });
   });
 
   describe('empty branch sends empty string for backend auto-detection', () => {
