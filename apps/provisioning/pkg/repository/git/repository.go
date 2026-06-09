@@ -949,8 +949,9 @@ func (r *gitRepository) ensureBranchExists(ctx context.Context, branchName strin
 
 // createSignature builds author and committer signatures.
 //
-// The author is the built-in Grafana identity, unless a per-request
-// WithAuthorSignature override is present. The committer defaults to the author,
+// The author is the built-in Grafana identity, replaced by the connection's
+// derived identity (e.g. a GitHub App bot) when present on the repository status,
+// and overridden by a per-request WithAuthorSignature. The committer defaults to the author,
 // and is only set separately when a verified committer is provided via
 // spec.commit.committerName/Email; that identity must match the signing key and a
 // verified email on its account for providers to mark commits as Verified.
@@ -958,6 +959,11 @@ func (r *gitRepository) createSignature(ctx context.Context) (nanogit.Author, na
 	now := time.Now()
 
 	author := nanogit.Author{Name: "Grafana", Email: "noreply@grafana.com", Time: now}
+	if r.config.Status.AuthorName != "" && r.config.Status.AuthorEmail != "" {
+		author.Name = r.config.Status.AuthorName
+		author.Email = r.config.Status.AuthorEmail
+	}
+
 	if sig := repository.GetAuthorSignature(ctx); sig != nil {
 		if sig.Name != "" {
 			author.Name = sig.Name
